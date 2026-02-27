@@ -16,7 +16,7 @@
 
 ```bash
 git clone https://github.com/ZENFTMikhail/test-tola-backend.git
-cd tolamed-backend-test-task
+cd test-tola-backend
 
 docker compose up -d --build
 ```
