@@ -1,7 +1,8 @@
-import { NextFunction, Request, Response } from 'express';
-
-import { bonusQueue } from '../queue';
-import { spendBonus } from '../services/bonus.service';
+import { NextFunction, Request, Response } from "express";
+import { bonusQueue } from "../queue";
+import {
+  spendBonusIdempotent,
+} from "../services/bonus.service";
 
 type AppError = Error & { status?: number };
 
@@ -18,14 +19,28 @@ export async function spendUserBonus(
 ): Promise<void> {
   try {
     const amount = Number(req.body?.amount);
+    const bodyRequestId = req.body?.requestId;
+    const headerRequestId = req.headers["idempotency-key"] as string;
+
+    const requestId = headerRequestId || bodyRequestId;
 
     if (!Number.isInteger(amount) || amount <= 0) {
-      throw createAppError('amount must be a positive integer', 400);
+      throw createAppError("Сумма должна быть положительным числом", 400);
     }
 
-    await spendBonus(req.params.id, amount);
+    if (!requestId) {
+      throw createAppError(
+        "Необходимо указать идентификатор запроса (requestId в body или Idempotency-Key в header)",
+        400,
+      );
+    }
 
-    res.json({ success: true });
+    const result = await spendBonusIdempotent(req.params.id, amount, requestId);
+
+    res.json({
+      success: true,
+      duplicated: result.duplicated,
+    });
   } catch (error) {
     next(error);
   }
@@ -37,9 +52,20 @@ export async function enqueueExpireAccrualsJob(
   next: NextFunction,
 ): Promise<void> {
   try {
-    await bonusQueue.add('expireAccruals', {
-      createdAt: new Date().toISOString(),
-    });
+    await bonusQueue.add(
+      "expireAccruals",
+      {
+        createdAt: new Date().toISOString(),
+      },
+      {
+        jobId: "expire-accruals",
+        attempts: 3,
+        backoff: {
+          type: "exponential",
+          delay: 1000,
+        },
+      },
+    );
 
     res.json({ queued: true });
   } catch (error) {
